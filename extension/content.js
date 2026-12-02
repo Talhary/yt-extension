@@ -173,8 +173,9 @@
 
   // Story data the page itself loaded (captured by ig-sniffer.js), newest last.
   const seenReels = [];
+  const seenPosts = new Map(); // shortcode -> post/reel media object
   function remember(text) {
-    for (const doc of parseLoose(text)) collectReels(doc, seenReels);
+    for (const doc of parseLoose(text)) { collectReels(doc, seenReels); collectPosts(doc, seenPosts); }
     if (seenReels.length > 200) seenReels.splice(0, seenReels.length - 200);
   }
   if (/(^|\.)instagram\.com$/.test(location.hostname)) {
@@ -190,6 +191,33 @@
       if (s.textContent.includes("image_versions2")) for (const d of parseLoose(s.textContent)) collectReels(d, reels);
     }
     return reels;
+  }
+
+  // Every post/reel (an object with a shortcode and media) found anywhere inside some JSON.
+  function collectPosts(root, out = new Map()) {
+    const seen = new Set();
+    const hasMedia = (o) => o.video_versions?.length || o.carousel_media?.length || o.image_versions2;
+    const walk = (o) => {
+      if (!o || typeof o !== "object" || seen.has(o)) return;
+      seen.add(o);
+      if (Array.isArray(o)) return o.forEach(walk);
+      if (typeof o.code === "string" && hasMedia(o)) {
+        const prev = out.get(o.code);
+        // Keep the richest copy: some responses carry only a thumbnail for a video post.
+        if (!prev || (!prev.video_versions?.length && !prev.carousel_media?.length)) out.set(o.code, o);
+      }
+      for (const k in o) walk(o[k]);
+    };
+    walk(root);
+    return out;
+  }
+
+  function postsInDocument(doc) {
+    const posts = new Map();
+    for (const s of doc.querySelectorAll('script[type="application/json"]')) {
+      if (s.textContent.includes("image_versions2")) for (const d of parseLoose(s.textContent)) collectPosts(d, posts);
+    }
+    return posts;
   }
 
   async function reelsFromPage(url) {
@@ -209,6 +237,55 @@
   }
 
   const biggest = (list) => (list || []).reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), list[0]);
+
+  // Media items -> download entries (biggest video, else biggest photo, of each).
+  function igEntries(items, owner, label) {
+    return items.map((it, i) => {
+      const video = it.video_versions?.length && biggest(it.video_versions);
+      const media = video || biggest(it.image_versions2?.candidates);
+      if (!media) return null;
+      const date = it.taken_at ? new Date(it.taken_at * 1000).toISOString().slice(0, 10) : "";
+      const ext = video ? "mp4" : (new URL(media.url).pathname.match(/\.(jpe?g|webp|png|heic)$/i)?.[1] || "jpg");
+      return {
+        index: i + 1, id: String(it.pk), title: `${video ? "Video" : "Photo"} ${i + 1}${date ? " · " + date : ""}`,
+        duration: video ? it.video_duration : null, url: media.url,
+        name: `${owner} ${date} ${String(i + 1).padStart(2, "0")} [${label || it.pk}].${ext}`,
+      };
+    }).filter(Boolean);
+  }
+
+  // Post/reel shortcode -> numeric media id (the first 11 characters are base64 of the id).
+  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const shortcodeId = (code) => [...code.slice(0, 11)].reduce((n, c) => n * 64n + BigInt(B64.indexOf(c)), 0n).toString();
+
+  // Posts and reels (/p/, /reel/, /reels/, /tv/). Their <video> plays a blob: stream fed by split
+  // audio/video segments, so the page's network traffic has no single file; the post data has one.
+  async function resolveInstagramPost(url) {
+    const u = new URL(url);
+    if (!/(^|\.)instagram\.com$/.test(u.hostname)) return null;
+    const code = u.pathname.match(/^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]+)/)?.[1];
+    if (!code) return null;
+    let post = seenPosts.get(code) || postsInDocument(document).get(code), apiError = "";
+    const usable = (p) => p && (p.video_versions?.length || p.carousel_media?.length || p.image_versions2);
+    if (!usable(post)) try {
+      const data = await igJson(`media/${shortcodeId(code)}/info/`);
+      post = data.items?.[0] || post;
+    } catch (e) { apiError = e.message; }
+    if (!usable(post)) post = (await fetch(url, { credentials: "include" }).then((r) => r.text())
+      .then((html) => postsInDocument(new DOMParser().parseFromString(html, "text/html")).get(code)).catch(() => null)) || post;
+    let items = usable(post) ? (post.carousel_media?.length ? post.carousel_media : [post]) : null;
+    if (!items) items = reelFromScreen()?.items;
+    if (!items?.length) {
+      throw new Error(apiError
+        ? `${apiError}, and the post wasn't in the page data either`
+        : "This post was removed or isn't visible to your account");
+    }
+    const owner = post?.user?.username || post?.owner?.username || "instagram";
+    const taken = post?.taken_at;
+    const entries = igEntries(items.map((it) => ({ taken_at: taken, ...it })), owner, code);
+    const caption = String(post?.caption?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    return { title: caption ? `${owner} - ${caption}` : `${owner} ${post?.product_type === "clips" ? "reel" : "post"}`, entries, focus: null };
+  }
 
   async function resolveInstagramStory(url) {
     const u = new URL(url);
@@ -245,18 +322,7 @@
         : "This story has expired or isn't visible to your account");
     }
     const owner = reel.user?.username || user;
-    const entries = reel.items.map((it, i) => {
-      const video = it.video_versions?.length && biggest(it.video_versions);
-      const media = video || biggest(it.image_versions2?.candidates);
-      if (!media) return null;
-      const date = it.taken_at ? new Date(it.taken_at * 1000).toISOString().slice(0, 10) : "";
-      const ext = video ? "mp4" : (new URL(media.url).pathname.match(/\.(jpe?g|webp|png|heic)$/i)?.[1] || "jpg");
-      return {
-        index: i + 1, id: String(it.pk), title: `${video ? "Video" : "Photo"} ${i + 1}${date ? " · " + date : ""}`,
-        duration: video ? it.video_duration : null, url: media.url,
-        name: `${owner} ${date} ${String(i + 1).padStart(2, "0")} [${it.pk}].${ext}`,
-      };
-    }).filter(Boolean);
+    const entries = igEntries(reel.items, owner);
     return {
       title: reel.title ? `${owner} - ${reel.title}` : `${owner} story`,
       entries,
@@ -267,7 +333,7 @@
 
   async function probe(st) {
     try {
-      const direct = await resolveInstagramStory(st.url);
+      const direct = await resolveInstagramStory(st.url) || await resolveInstagramPost(st.url);
       if (direct) {
         if (!dlg || dlg.st !== st) return;
         Object.assign(st, { scope: "playlist", direct: true, entries: direct.entries, listTitle: direct.title });
