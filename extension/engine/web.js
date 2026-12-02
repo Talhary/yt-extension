@@ -110,7 +110,8 @@ export async function download(req, { mode, quality, audioFormat, audioBitrate, 
     if (mode === "audio") {
       const kind = AUDIO[audioFormat] ? audioFormat : "mp3";
       await toAudio(input, out.handle, kind, { bitrate: audioBitrate, tags, signal, onProgress });
-      return { tmp: out, ext: AUDIO[kind].ext };
+      const label = kind === "mp3" ? `MP3 ${audioBitrate || 320}k` : kind.toUpperCase();
+      return { tmp: out, ext: AUDIO[kind].ext, label };
     }
     // Video track nearest the chosen quality (short side), from not above it.
     const tracks = await input.getVideoTracks();

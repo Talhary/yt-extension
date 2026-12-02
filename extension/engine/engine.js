@@ -32,6 +32,8 @@ function push(force = false) {
 const safeName = (name, limit = 150) =>
   String(name || "").replace(/[<>:"/\\|?*\x00-\x1f~]/g, "_").replace(/\s+/g, " ").trim().slice(0, limit).replace(/[ .]+$/, "") || "download";
 const pad = (n) => String(n).padStart(3, "0");
+// " (MP3 128k)" for audio results, so the format and quality show in the file name.
+const tag = (res) => (res.label ? ` (${res.label})` : "");
 
 // Saves `url` (a blob: of a temp file, or a direct media link) as `filename` under the download folder and
 // waits for the browser to finish. Progress for direct links comes from the browser's download.
@@ -111,14 +113,14 @@ async function run(job, p) {
         await save(job, it.url, it.file, onProgress, ac.signal);
       } else if (it.kind === "web") {
         const res = await web.download(p.req, { ...opts, title: p.title, onProgress });
-        await saveResult(job, res, `${DIR}/${safeName(p.title || "video", 150)}.${res.ext}`, onProgress, ac.signal);
+        await saveResult(job, res, `${DIR}/${safeName(p.title || "video", 150)}${tag(res)}.${res.ext}`, onProgress, ac.signal);
       } else {
         const tags = job.playlist ? { album: p.title || undefined, trackNumber: it.n } : undefined;
         const res = await yt.downloadVideo(it.id, { ...opts, tags, onProgress });
         if (!job.playlist) { job.title = res.title; push(); }
         const name = job.playlist
-          ? `${DIR}/${folder}/${pad(it.n)} - ${safeName(res.title, 120)}.${res.ext}`
-          : `${DIR}/${safeName(res.title, 120)} [${it.id}].${res.ext}`;
+          ? `${DIR}/${folder}/${pad(it.n)} - ${safeName(res.title, 120)}${tag(res)}.${res.ext}`
+          : `${DIR}/${safeName(res.title, 120)} [${it.id}]${tag(res)}.${res.ext}`;
         await saveResult(job, res, name, null, ac.signal);
       }
       frac[i] = 1;

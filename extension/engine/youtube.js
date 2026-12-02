@@ -244,19 +244,35 @@ async function fetchStream(f, signal, onBytes) {
 
 // -> { tmp, ext, title } : the finished file in temp storage. opts: mode, quality, audioFormat, audioBitrate,
 // signal, onProgress(0..1), album/track tags for playlists.
-export async function downloadVideo(vid, opts) {
-  const { signal, onProgress = () => {} } = opts;
+// Some clients (signed-out mweb/ios) answer with only the muxed 360p file; another client usually has the
+// separate audio/video streams, so ask the others before settling for it.
+async function resolveFull(vid, audioOnly) {
+  const full = (x) => pickAudio(x.formats) && (audioOnly || x.formats.some((f) => f.kind === "video"));
   const r = await ytp.resolve(vid, { probe: true });
   if (r.error) throw new Error(why(r));
+  if (full(r)) return r;
+  for (const cl of ["tv", "ios", "mweb"]) {
+    if (cl === r.client) continue;
+    const r2 = await ytp.resolve(vid, { order: [cl], probe: true }).catch(() => null);
+    if (r2 && !r2.error && full(r2)) return r2;
+  }
+  return r;
+}
+
+export async function downloadVideo(vid, opts) {
+  const { signal, onProgress = () => {} } = opts;
+  const r = await resolveFull(vid, opts.mode === "audio");
   if (r.live) throw new Error("Live streams can't be downloaded while they're live");
   const title = r.title || vid;
   const temps = [];
   try {
-    let streams, finish;
+    let streams, finish, label = "";
     const tags = { title, artist: r.author || undefined, comment: `https://www.youtube.com/watch?v=${vid}`, ...opts.tags };
     if (opts.mode === "audio") {
       const kind = AUDIO[opts.audioFormat] ? opts.audioFormat : "mp3";
-      const a = pickAudio(r.formats, kind === "m4a" ? "aac" : kind === "opus" ? "opus" : null);
+      // No audio-only stream from any client: take the audio out of the muxed file.
+      const a = pickAudio(r.formats, kind === "m4a" ? "aac" : kind === "opus" ? "opus" : null)
+        || r.formats.filter((f) => f.kind === "av").sort((x, y) => y.bitrate - x.bitrate)[0];
       if (!a) throw new Error("No audio stream");
       streams = [a];
       finish = async ([src], out, onP) => {
@@ -267,6 +283,10 @@ export async function downloadVideo(vid, opts) {
         } finally { input.dispose(); }
         return AUDIO[kind].ext;
       };
+      // For the file name: MP3 is encoded at the chosen bitrate; M4A/Opus are copied at the source's.
+      const copied = (kind === "m4a" && /^mp4a/.test(a.codecs)) || (kind === "opus" && /^opus/.test(a.codecs));
+      const kbps = kind === "mp3" ? opts.audioBitrate || 320 : copied ? a.abr_kbps || Math.round(a.bitrate / 1000) : 0;
+      label = `${kind.toUpperCase()}${kbps ? ` ${kbps}k` : ""}`;
     } else {
       const v = pickVideo(r.formats, opts.quality);
       const a = pickAudio(r.formats, "aac");
@@ -296,7 +316,7 @@ export async function downloadVideo(vid, opts) {
     temps.push(out);
     const ext = await finish(files, out.handle, (p) => onProgress(0.9 + 0.1 * p));
     temps.pop(); // keep the result
-    return { tmp: out, ext, title };
+    return { tmp: out, ext, title, label };
   } finally {
     for (const t of temps) await removeTemp(t.name);
   }
