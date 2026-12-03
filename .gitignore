@@ -5,3 +5,6 @@ Thumbs.db
 *.apk
 *.apkm
 *.xapk
+mobile/release.keystore
+mobile/build/
+mobile/bin/
