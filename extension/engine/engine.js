@@ -4,6 +4,7 @@
 import * as yt from "./youtube.js";
 import * as web from "./web.js";
 import { clearTemp, removeTemp } from "./store.js";
+import { setBodies } from "./cache.js";
 
 const DIR = "YT-Downloader"; // inside the browser's download folder
 const DIR_LABEL = "Downloads\\" + DIR;
@@ -52,7 +53,8 @@ async function save(job, url, filename, onProgress, signal) {
 }
 
 // The browser picks a file's extension from its MIME type (untyped blobs are saved as .txt).
-const MIME = { mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", opus: "audio/ogg", ogg: "audio/ogg", flac: "audio/flac" };
+const MIME = { mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", opus: "audio/ogg", ogg: "audio/ogg", flac: "audio/flac",
+  vtt: "text/vtt", srt: "application/x-subrip", ttml: "application/ttml+xml", ass: "text/x-ssa", ssa: "text/x-ssa", sbv: "text/plain" };
 
 async function saveResult(job, res, filename, onProgress, signal) {
   if (res.url) return save(job, res.url, filename, onProgress, signal);
@@ -91,7 +93,7 @@ async function run(job, p) {
     const mix = /[?&]list=RD/.test(p.url);
     items = (p.entries || []).map((e, i) => ({ kind: "yt", id: e.id, title: e.title, n: mix ? i + 1 : e.index }));
   } else if (p.web) {
-    items = [{ kind: "web" }];
+    items = [{ kind: "web" }, ...(p.subs || []).slice(0, 40).map((id) => ({ kind: "sub", id }))];
   } else {
     items = [{ kind: "yt", id: yt.videoID(p.url) }];
   }
@@ -113,7 +115,16 @@ async function run(job, p) {
         await save(job, it.url, it.file, onProgress, ac.signal);
       } else if (it.kind === "web") {
         const res = await web.download(p.req, { ...opts, title: p.title, onProgress });
-        await saveResult(job, res, `${DIR}/${safeName(p.title || "video", 150)}${tag(res)}.${res.ext}`, onProgress, ac.signal);
+        job.stem = `${DIR}/${safeName(p.title || "video", 150)}${tag(res)}`;
+        await saveResult(job, res, `${job.stem}.${res.ext}`, onProgress, ac.signal);
+      } else if (it.kind === "sub") {
+        // Subtitle track, saved next to the video: "<video name>.<language>.vtt"
+        const sub = await web.subtitle(p.req, it.id, ac.signal);
+        const blob = new Blob([sub.text], { type: MIME[sub.ext] || "text/plain" });
+        const url = URL.createObjectURL(blob);
+        try {
+          await save(job, url, `${job.stem || `${DIR}/${safeName(p.title || "video", 150)}`}.${safeName(sub.name, 40)}.${sub.ext}`, null, ac.signal);
+        } finally { URL.revokeObjectURL(url); }
       } else {
         const tags = job.playlist ? { album: p.title || undefined, trackNumber: it.n } : undefined;
         const res = await yt.downloadVideo(it.id, { ...opts, tags, onProgress });
@@ -166,6 +177,7 @@ function startDownload(p) {
 const isYouTube = (url) => { try { return /(^|\.)youtube\.com$|^youtu\.be$/.test(new URL(url).hostname); } catch { return false; } };
 
 async function handle(type, p = {}) {
+  if (p.bodies) setBodies(p.bodies);
   switch (type) {
     case "ping":
       return { ok: true, dir: DIR_LABEL };
@@ -185,7 +197,7 @@ async function handle(type, p = {}) {
       }
       return { ok: true, ...await web.probe(p) };
     case "download":
-      if (!p.direct && !p.playlist && !isYouTube(p.url)) { p.web = true; p.req = { url: p.url, src: p.src, media: p.media, title: p.title }; }
+      if (!p.direct && !p.playlist && !isYouTube(p.url)) { p.web = true; p.req = { url: p.url, src: p.src, media: p.media, title: p.title, sourceUrl: p.sourceUrl, audioTrack: p.audioTrack }; }
       startDownload(p);
       return { ok: true, dir: DIR_LABEL };
     case "cancel": {

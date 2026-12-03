@@ -364,8 +364,52 @@
     } else {
       st.scope = "single";
       st.info = r;
+      st.sourceId = r.sourceId;
+      st.pickedSource = null;
+      st.audioTrack = null;
+      st.subsSel = new Set();
     }
     render();
+  }
+
+  // The viewer picked another stream: read its qualities / tracks (the page was already scanned).
+  async function reprobe(st, sourceUrl) {
+    st.pickedSource = sourceUrl;
+    st.switching = true;
+    st.audioTrack = null;
+    st.subsSel = new Set();
+    render();
+    const page = { title: document.title, thumbnail: document.querySelector('meta[property="og:image"]')?.content || null };
+    const r = await call("probe", { url: st.url, src: st.src, sourceUrl, ...page });
+    if (!dlg || dlg.st !== st) return;
+    st.switching = false;
+    if (r.ok) { st.info = r; st.sourceId = r.sourceId; st.infoErr = null; } else st.infoErr = r.error;
+    render();
+  }
+
+  // Stream / audio track pickers and subtitle checklist, shown when the page offers a choice.
+  function extrasPanel(st) {
+    const info = st.info;
+    if (!st.web || st.scope !== "single" || !info || st.direct || st.unsupported) return "";
+    const opt = (v, text, on) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(text)}</option>`;
+    let html = "";
+    if (info.sources?.length > 1) {
+      html += `<div class="ytdl-label">Stream (${info.sources.length} found)</div>
+        <select class="ytdl-select" data-source ${st.switching ? "disabled" : ""}>${info.sources.map((x) =>
+          opt(x.id, `${x.label} — ${x.detail}`, x.id === st.sourceId)).join("")}</select>`;
+    }
+    if (info.audioTracks?.length > 1) {
+      html += `<div class="ytdl-label">Audio track</div>
+        <select class="ytdl-select" data-audiotrack>${info.audioTracks.map((a, i) =>
+          opt(a.id, a.label, (st.audioTrack ?? info.audioTracks[0].id) === a.id)).join("")}</select>`;
+    }
+    if (info.subs?.length) {
+      html += `<div class="ytdl-label">Subtitles <span class="ytdl-count">saved next to the video</span></div>
+        <div class="ytdl-subs">${info.subs.map((x, i) => `
+          <label class="ytdl-row"><input type="checkbox" data-sub="${i}" ${st.subsSel?.has(x.id) ? "checked" : ""}>
+            <span class="ytdl-row-title">${esc(x.name)}${x.lang && x.lang !== x.name ? ` · ${esc(x.lang)}` : ""}</span></label>`).join("")}</div>`;
+    }
+    return html;
   }
 
   const watchUrl = (st) => st.web ? st.url : `${BASE}/watch?v=${st.v}`;
@@ -484,6 +528,7 @@
             <span>Log in to ${esc(site)} in this browser and keep <i>Use my login</i> on in the
             extension popup, then try again.</span><small>${esc(st.infoErr)}</small></div>`
         : `<div class="ytdl-msg ytdl-msg-err">${esc(st.infoErr)}</div>`;
+      if (st.web) options += `<button class="ytdl-ghost ytdl-diag" data-diag>Copy details for debugging</button>`;
       disabled = true;
       note = needsLogin ? "" : "Unsupported site, DRM-protected, or needs you to be logged in";
     } else if (single) {
@@ -510,7 +555,7 @@
       <div class="ytdl-body">
         ${st.unsupported || st.direct ? "" : `<div class="ytdl-tabs">${audioOnly ? "" : seg("tab", "video", ICON.video + "Video")}${
           seg("tab", "audio", ICON.audio + "Audio")}</div>`}
-        ${options}${listPanel}
+        ${options}${listPanel}${extrasPanel(st)}
       </div>
       <div class="ytdl-foot"><span class="ytdl-note">${esc(note)}</span>
         <button class="ytdl-ghost" data-close>Cancel</button>
@@ -540,6 +585,7 @@
     if (!t) return;
     if (t.hasAttribute("data-close")) return closeDialog();
     if (t.hasAttribute("data-go")) return startDownload(st);
+    if (t.hasAttribute("data-diag")) return copyDiagnostics(t, st);
     if (t.dataset.k) {
       const raw = t.dataset.v;
       st[t.dataset.k] = /^\d+$/.test(raw) ? Number(raw) : raw;
@@ -553,6 +599,13 @@
   function onChange(e) {
     const { st } = dlg;
     const t = e.target;
+    if (t.hasAttribute("data-source")) return reprobe(st, t.value);
+    if (t.hasAttribute("data-audiotrack")) { st.audioTrack = t.value; return render(); }
+    if (t.hasAttribute("data-sub")) {
+      const id = st.info?.subs?.[Number(t.dataset.sub)]?.id;
+      if (id) t.checked ? st.subsSel.add(id) : st.subsSel.delete(id);
+      return;
+    }
     if (t.hasAttribute("data-all")) {
       st.selected = t.checked ? new Set(st.entries.map((x) => x.index)) : new Set();
     } else if (t.dataset.i) {
@@ -560,6 +613,27 @@
       t.checked ? st.selected.add(i) : st.selected.delete(i);
     }
     render();
+  }
+
+  // Report of what the extension saw on this page (links, how they were found, playlist copies), for pasting
+  // into a bug report when DevTools can't be used. Tokens in long links are cut in the middle.
+  async function copyDiagnostics(btn, st) {
+    const r = await call("diagnostics", { url: st.url });
+    const text = `${r.ok ? r.text : "No details: " + (r.error || "unknown")}
+
+Error: ${st.infoErr || "-"}`;
+    let done = false;
+    try { await navigator.clipboard.writeText(text); done = true; } catch {}
+    if (!done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;opacity:0";
+      document.body.append(ta);
+      ta.select();
+      try { done = document.execCommand("copy"); } catch {}
+      ta.remove();
+    }
+    btn.textContent = done ? "Copied. Paste it in the chat" : "Couldn't copy";
   }
 
   async function startDownload(st) {
@@ -570,6 +644,9 @@
     };
     if (single) {
       Object.assign(payload, { url: watchUrl(st), src: st.web ? st.src : undefined, title: st.info?.title || "" });
+      if (st.web) Object.assign(payload, {
+        sourceUrl: st.pickedSource || undefined, audioTrack: st.audioTrack ?? undefined, subs: [...(st.subsSel || [])],
+      });
     } else {
       const all = st.selected.size === st.entries.length;
       Object.assign(payload, {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Downloader",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Download videos, songs and playlists from YouTube, YouTube Music and other video sites. Standalone: nothing else to install.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoLEqKN81Xcpv5d/R/yBdqS4s3WSKHwxcC9NpqVMcwHNFcMm+rUcABBM6iWzqdn7RK0HZks92qTHNxuCu7bwG8I4epspwVX4iepSILojQVfrtDOK/WROCziAlaUtjcihEYavwrPwoiq1RnPfa85/VDqwfe4NTD7RiI7v68b+UQceB7ArjPlesIgsKmgaja2HeKVDmLzJ1oXhAoseC1f695XeFZ8D3kh0CN/tb1p3P3oQkBwBH+nDs6zveoQ5d8eWKECcrBihgR708kUvTIUQ3poa8VlRpb8c0Tn1ByIjNrwaw86PVLRRubg1usfVTdY32CMMK6oNbBlLHbEpevMx11wIDAQAB",
   "minimum_chrome_version": "124",
@@ -22,6 +22,21 @@
       "js": ["content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["https://*.youtube.com/*"],
+      "js": ["page-sniffer.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["https://*.youtube.com/*"],
+      "js": ["page-relay.js"],
+      "run_at": "document_start",
+      "all_frames": true
     },
     {
       "matches": ["https://www.youtube.com/*"],

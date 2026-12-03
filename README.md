@@ -24,6 +24,9 @@ Files are saved to `Downloads\YT-Downloader` (playlists get their own folder).
 | `content.js`, `popup.*` | the buttons, download dialog, progress bubble and popup |
 | `background.js` | service worker: routes requests to the engine, reads your YouTube login (option "Use my login"), header rules, saves files via `chrome.downloads`, notes the media each tab loads (other sites) |
 | `offscreen.html`, `engine/` | the engine, in a hidden extension page: jobs, YouTube, other sites, muxing/converting |
+| `page-sniffer.js`, `page-relay.js` | run in every page: hook fetch/XHR/MediaSource, read the page's video tags and links, report to `background.js` |
+| `engine/dash.js` | DASH manifest reader and segment downloader (retries, junk-byte trimming) for other sites |
+| `engine/hls.js` | HLS fallback downloader: segments disguised as images (fake `.png` header), AES-128, joined and muxed |
 | `engine/ytp.js` | YouTube stream resolver (JS port of yt-parser, see `yt-parser-src/js`) |
 | `solver/` | YouTube's n/sig challenge solver (yt-dlp EJS), in a sandboxed page because it needs `eval` |
 | `vendor/` | [mediabunny](https://mediabunny.dev) (MPL-2.0): MP4/Ogg/MP3/FLAC muxing, HLS input, LAME + libFLAC encoders (WASM) |
@@ -32,8 +35,14 @@ Files are saved to `Downloads\YT-Downloader` (playlists get their own folder).
   re-encoding (H.264 preferred up to 1080p, VP9/AV1 above). M4A/Opus are copied as-is, MP3/FLAC are encoded.
   Age-restricted videos and your own private lists (Liked videos...) work when "Use my login" is on and
   you're signed in to YouTube in this browser.
-- Other sites: the extension downloads the media the page itself loaded: a plain video/audio file, or an
-  HLS stream (any quality it offers, converted to MP4). DASH-only and DRM-protected sites are not supported.
+- Other sites: the extension finds every stream the page has: files (mp4, webm, flv, mp3...), HLS (`.m3u8`, AES-128
+  encrypted ones too, and segments disguised as images) and DASH (`.mpd`), by watching the network, hooking the
+  page's fetch/XHR replies, and reading `<video>`/`<source>`/`<track>` tags, og:video / JSON-LD and links written
+  in the page's scripts. The dialog lists them ("Stream"), plus the audio languages and subtitle tracks of the
+  chosen one. Subtitles (WebVTT, SRT, TTML...) are saved as separate files next to the video. If the first stream
+  fails, the others are tried; failed segments are retried with backoff. Live streams and DRM-protected video
+  (Widevine/PlayReady/FairPlay) are not supported, and neither are players that only feed a blob/MediaSource
+  with no link the page ever exposes.
 - Instagram stories/highlights: read from the page itself, saved as the original files.
 
 ## Updating the bundled code

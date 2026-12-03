@@ -76,9 +76,11 @@ export async function mux(videoFile, audioFile, outHandle, { tags, signal, onPro
 }
 
 // One input (file or HLS) -> MP4 with the chosen video track and an audio track that plays with it.
-export async function toMp4(input, outHandle, { videoTrack, tags, signal, onProgress } = {}) {
+export async function toMp4(input, outHandle, { videoTrack, audioIndex, tags, signal, onProgress } = {}) {
   const vt = videoTrack || await input.getPrimaryVideoTrack();
-  const at = vt ? (await vt.getPairableAudioTracks())[0] || await input.getPrimaryAudioTrack() : await input.getPrimaryAudioTrack();
+  const pair = vt ? await vt.getPairableAudioTracks() : await input.getAudioTracks();
+  // audioIndex: the viewer picked another language/track in the dialog.
+  const at = (audioIndex != null && pair[audioIndex]) || pair[0] || await input.getPrimaryAudioTrack();
   const output = await outputTo(outHandle, new Mp4OutputFormat({ fastStart: false }));
   const conv = await Conversion.init({
     input, output, tracks: "all", showWarnings: false, tags: tags || {},
@@ -90,9 +92,9 @@ export async function toMp4(input, outHandle, { videoTrack, tags, signal, onProg
 }
 
 // Audio only, in `kind` (mp3 | m4a | opus | flac). bitrate in kbps (MP3).
-export async function toAudio(input, outHandle, kind, { bitrate, tags, signal, onProgress } = {}) {
+export async function toAudio(input, outHandle, kind, { bitrate, audioIndex, tags, signal, onProgress } = {}) {
   const spec = AUDIO[kind];
-  const at = await input.getPrimaryAudioTrack();
+  const at = (audioIndex != null && (await input.getAudioTracks())[audioIndex]) || await input.getPrimaryAudioTrack();
   if (!at) throw new Error("No audio in this video");
   const output = await outputTo(outHandle, spec.format());
   const audio = { codec: spec.codec };

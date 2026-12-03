@@ -279,3 +279,15 @@ ytmusic-two-row-item-renderer > .ytdl-thumb { left: 8px; top: 8px; bottom: auto;
 @keyframes ytdl-pop { from { opacity: 0; transform: scale(.96) translateY(8px); } }
 @keyframes ytdl-spin { to { transform: rotate(360deg); } }
 @keyframes ytdl-shimmer { to { background-position: -200% 0; } }
+
+/* stream / audio track pickers and subtitle list */
+.ytdl-diag { margin-top: 12px; height: 32px; padding: 0 12px; border-radius: 8px; background: var(--ytdl-chip); }
+.ytdl-select {
+  width: 100%; height: 38px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 10px;
+  background: var(--ytdl-chip); color: var(--ytdl-text); font: 13px "Roboto", Arial, sans-serif; cursor: pointer;
+}
+.ytdl-select:hover { background: var(--ytdl-hover); }
+.ytdl-select:focus { outline: none; border-color: var(--ytdl-text); }
+.ytdl-select option { background: var(--ytdl-bg); color: var(--ytdl-text); }
+.ytdl-subs { max-height: 160px; overflow-y: auto; margin: 0 -8px; }
+.ytdl-label .ytdl-count { text-transform: none; letter-spacing: 0; margin-left: 6px; }
