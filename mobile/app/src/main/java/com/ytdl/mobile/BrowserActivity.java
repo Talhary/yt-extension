@@ -12,7 +12,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.text.InputType;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -23,6 +25,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,6 +48,17 @@ public class BrowserActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String sniffer = "";
     private volatile String topUrl = ""; // the page being shown (read from the network thread)
+
+    // "auto" mode (the link came from another app): play the page, wait for the streams to settle, then open the
+    // streams dialog, or go straight to the quality choice when there is exactly one.
+    private boolean auto, autoFired, nudged;
+    private long autoStart, lastChange;
+    private int lastCount;
+    private TextView hint;
+    private static final long SETTLE_MS = 2500, AUTO_WINDOW_MS = 60_000;
+    private static final String NUDGE_JS = "(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){})});"
+            + "var b=document.querySelector('.vjs-big-play-button,.jw-icon-playback,.jw-display-icon-container,.plyr__control--overlaid,.ytp-large-play-button,[aria-label=\"Play\"],[title=\"Play\"],button[class*=\"play\" i]');"
+            + "if(b)b.click()}catch(e){}})()";
 
     private static final Pattern SEGMENT = Pattern.compile("\\.(ts|m4s|aac|m4f|cmfv|cmfa)(?:$|[?#])|[?&](bytestart|range)=|/(seg|segment|frag|chunk)[-_/]?\\d", Pattern.CASE_INSENSITIVE);
     private static final Pattern HLS = Pattern.compile("\\.m3u8(?:$|[/?#&])|[?&]format=m3u8", Pattern.CASE_INSENSITIVE);
@@ -80,6 +94,13 @@ public class BrowserActivity extends Activity {
         bar.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(streamsBtn);
         root.addView(bar);
+
+        hint = new TextView(this);
+        hint.setTextColor(Color.parseColor("#9AC2FF"));
+        hint.setTextSize(12);
+        hint.setPadding(dp(14), 0, dp(14), dp(6));
+        hint.setVisibility(View.GONE);
+        root.addView(hint);
 
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -118,9 +139,16 @@ public class BrowserActivity extends Activity {
                 v.evaluateJavascript(sniffer, null);
                 v.evaluateJavascript("window.__ytdlScan && __ytdlScan()", null);
                 hide(v, url);
+                if (auto && !autoFired && !nudged) { // start the player: many pages only load the stream once it plays
+                    nudged = true;
+                    ui.postDelayed(() -> { if (web != null) web.evaluateJavascript(NUDGE_JS, null); }, 1500);
+                }
             }
         });
 
+        auto = getIntent().getBooleanExtra("auto", false);
+        autoStart = System.currentTimeMillis();
+        if (auto) { hint.setText("Looking for the video… (you can also tap ⬇ any time)"); hint.setVisibility(View.VISIBLE); }
         String url = getIntent().getStringExtra("url");
         titleView.setText(url);
         if (url != null) web.loadUrl(url);
@@ -169,7 +197,23 @@ public class BrowserActivity extends Activity {
 
     private void tick() {
         streamsBtn.setText("⬇ " + store.count());
+        if (auto && !autoFired) autoStep();
         ui.postDelayed(this::tick, 700);
+    }
+
+    /** Waits until streams have stopped appearing, then offers them. Gives up quietly after a minute. */
+    private void autoStep() {
+        long now = System.currentTimeMillis();
+        int n = store.count();
+        if (n != lastCount) { lastCount = n; lastChange = now; }
+        if (n > 0 && now - lastChange >= SETTLE_MS) {
+            autoFired = true;
+            hint.setVisibility(View.GONE);
+            showStreams(true);
+        } else if (now - autoStart > AUTO_WINDOW_MS) {
+            autoFired = true;
+            hint.setText("No video found yet. Start playing it, then tap ⬇.");
+        }
     }
 
     // ------------------------------------------------------------------ what the page loads
@@ -208,15 +252,20 @@ public class BrowserActivity extends Activity {
         return t;
     }
 
-    private void showStreams() {
+    private void showStreams() { showStreams(false); }
+
+    private void showStreams(boolean autoPick) {
         final List<Stream> raw = store.sorted();
-        if (raw.isEmpty()) { showStreamList(raw); return; }
+        if (raw.isEmpty()) { if (!autoPick) showStreamList(raw); return; }
         Toast.makeText(this, "Checking streams…", Toast.LENGTH_SHORT).show();
         final java.util.Map<Stream, Job.Request> reqs = new java.util.HashMap<>();
         for (Stream s : raw) reqs.put(s, request(s));
         new Thread(() -> {
             List<Stream> list = Pipeline.dropChildren(raw, reqs); // one entry per video, not one per quality file
-            runOnUiThread(() -> showStreamList(list));
+            runOnUiThread(() -> {
+                if (autoPick && list.size() == 1) resolve(list.get(0)); // exactly one: take it, go to the quality choice
+                else if (!autoPick || !list.isEmpty()) showStreamList(list);
+            });
         }).start();
     }
 
@@ -274,11 +323,36 @@ public class BrowserActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    /** Asks what to call the file (suggesting the page title and the quality), then starts the download. */
     private void start(Job.Request req, Pipeline.Option o) {
         req.quality = o.quality;
         req.audioOnly = o.audioOnly;
-        DownloadService.start(getApplicationContext(), new Job(pageTitle(), req));
-        Toast.makeText(this, "Downloading… (see the Downloads list)", Toast.LENGTH_LONG).show();
+        final String title = pageTitle();
+        final String suggestion = Util.sanitize(title) + (o.audioOnly ? " (audio)" : o.quality > 0 ? " (" + o.quality + "p)" : "");
+
+        final EditText name = new EditText(this);
+        name.setText(suggestion);
+        name.setSingleLine(true);
+        name.setSelectAllOnFocus(true);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Save as")
+                .setMessage(o.audioOnly ? "Saved as audio (.m4a) in Downloads/YT-Downloader" : "The extension is added for you. Saved in Downloads/YT-Downloader")
+                .setView(box)
+                .setPositiveButton("Download", (x, i) -> {
+                    String chosen = name.getText().toString().trim();
+                    Job job = new Job(chosen.isEmpty() ? title : chosen, req);
+                    job.name = chosen.isEmpty() ? null : chosen;
+                    DownloadService.start(getApplicationContext(), job);
+                    Toast.makeText(this, "Downloading… (see the Downloads list)", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
     }
 
     @Override public void onBackPressed() {

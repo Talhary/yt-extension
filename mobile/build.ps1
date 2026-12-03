@@ -28,12 +28,14 @@ if ($Test) {
     Write-Host "[T] Running core tests on the PC..."
     $T = "$Build\test"
     New-Item -ItemType Directory -Path $T -Force | Out-Null
-    $core = "Util", "Http", "Hls", "Segments", "Dash", "Adblock", "FilterLists" | ForEach-Object { "$Src\java\com\ytdl\mobile\$_.java" }
-    javac -encoding UTF-8 --release 8 -d $T @core "$AppDir\test\CoreTest.java" "$AppDir\test\AdblockTest.java" 2>&1 | Where-Object { $_ -notmatch 'warning|^Note' }
+    $core = "Util", "Http", "Hls", "Segments", "Dash", "Adblock", "FilterLists", "Links" | ForEach-Object { "$Src\java\com\ytdl\mobile\$_.java" }
+    javac -encoding UTF-8 --release 8 -d $T @core "$AppDir\test\CoreTest.java" "$AppDir\test\AdblockTest.java" "$AppDir\test\LinksTest.java" 2>&1 | Where-Object { $_ -notmatch 'warning|^Note' }
     java -cp $T com.ytdl.mobile.CoreTest
     if ($LASTEXITCODE -ne 0) { Write-Error "Core tests failed" }
     java -cp $T com.ytdl.mobile.AdblockTest
     if ($LASTEXITCODE -ne 0) { Write-Error "Ad blocker tests failed" }
+    java -cp $T com.ytdl.mobile.LinksTest
+    if ($LASTEXITCODE -ne 0) { Write-Error "Link tests failed" }
 }
 
 # --- clean

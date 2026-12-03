@@ -18,6 +18,8 @@ final class Job {
     volatile String error = "";
     volatile Uri result;
     volatile String fileName = "";
+    /** The name the user chose in the "Save as" box (without extension); null = make one from the page title. */
+    volatile String name;
 
     Job(String title, Request req) {
         synchronized (Job.class) { id = nextId++; }

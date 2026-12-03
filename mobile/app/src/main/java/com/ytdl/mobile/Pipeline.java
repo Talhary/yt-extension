@@ -192,7 +192,8 @@ final class Pipeline {
         job.cancel.check();
         File out = new File(dir, "job" + job.id + "-out.mp4");
         temps[2] = out;
-        String base = Util.sanitize(job.title) + (audioOnly ? " (audio)" : height > 0 ? " (" + height + "p)" : "");
+        String base = job.name != null && !job.name.trim().isEmpty() ? Util.sanitize(job.name)
+                : Util.sanitize(job.title) + (audioOnly ? " (audio)" : height > 0 ? " (" + height + "p)" : "");
         try {
             Mux.mux(first, audioOnly ? null : second, audioOnly, out);
             job.fileName = base + (audioOnly ? ".m4a" : ".mp4");
@@ -257,7 +258,7 @@ final class Pipeline {
         if (m.find()) ext = m.group(1).toLowerCase();
         String mime = ext.equals("webm") ? "video/webm" : ext.equals("mkv") ? "video/x-matroska" : ext.equals("mp3") ? "audio/mpeg"
                 : ext.matches("m4a|aac|ogg|opus|flac|wav") ? "audio/" + ext : "video/" + (ext.equals("m4v") || ext.equals("mov") ? "mp4" : ext);
-        job.fileName = Util.sanitize(job.title) + "." + ext;
+        job.fileName = (job.name != null && !job.name.trim().isEmpty() ? Util.sanitize(job.name) : Util.sanitize(job.title)) + "." + ext;
         job.result = Saver.save(app, tmp, job.fileName, mime);
     }
 }

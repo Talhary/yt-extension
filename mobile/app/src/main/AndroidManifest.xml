@@ -30,6 +30,40 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Any web link another app opens: this app shows up in "Open with" -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <!-- This app's own links, for apps and web pages: ytdl://open?url=https%3A%2F%2F... or ytdl://https://site/page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ytdl" />
+                <data android:scheme="videodl" />
+            </intent-filter>
+            <!-- Text selected in another app: "Download video" in the selection menu -->
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Explicit action for apps that start this app themselves -->
+            <intent-filter>
+                <action android:name="com.ytdl.mobile.action.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:scheme="ytdl" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.ytdl.mobile.action.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <activity

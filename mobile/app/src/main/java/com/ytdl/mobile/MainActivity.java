@@ -129,24 +129,39 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
-        handleIntent(getIntent());
+        if (b == null) handleIntent(getIntent()); // not when the screen is only being recreated (rotation)
         tick();
     }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); handleIntent(i); }
 
-    /** A link shared to the app from a browser / chat, or tapped as a web link. */
+    static final String ACTION_OPEN = "com.ytdl.mobile.action.OPEN";
+
+    /**
+     * A link handed over by another app: shared text, a tapped web link ("Open with"), selected text, an
+     * ytdl:// link, or an explicit com.ytdl.mobile.action.OPEN intent (data = the link, or extra "url" / EXTRA_TEXT).
+     */
     private void handleIntent(Intent i) {
-        if (i == null) return;
-        String link = null;
-        if (Intent.ACTION_SEND.equals(i.getAction())) {
-            String t = i.getStringExtra(Intent.EXTRA_TEXT);
-            Matcher m = t == null ? null : URL.matcher(t);
-            if (m != null && m.find()) link = m.group();
-        } else if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getDataString() != null) {
-            link = i.getDataString();
+        if (i == null || i.getAction() == null) return;
+        String act = i.getAction(), link = null;
+        if (Intent.ACTION_SEND.equals(act)) {
+            link = Links.fromText(i.getStringExtra(Intent.EXTRA_TEXT));
+        } else if (Intent.ACTION_VIEW.equals(act)) {
+            link = Links.fromData(i.getDataString());
+        } else if (Intent.ACTION_PROCESS_TEXT.equals(act)) {
+            CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            link = Links.fromText(t == null ? null : t.toString());
+        } else if (ACTION_OPEN.equals(act)) {
+            link = Links.fromData(i.getDataString());
+            if (link == null) link = Links.fromText(i.getStringExtra(Intent.EXTRA_TEXT));
+            if (link == null) link = Links.fromText(i.getStringExtra("url"));
+        } else {
+            return; // MAIN (launcher) and anything else
         }
-        if (link != null) { input.setText(link); open(); }
+        setIntent(new Intent()); // handled: don't open it again when the screen is recreated
+        if (link == null) { Toast.makeText(this, "No web link found", Toast.LENGTH_SHORT).show(); return; }
+        input.setText(link);
+        go(link, true); // from another app: find the video and offer it without any more taps
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -179,7 +194,11 @@ public class MainActivity extends Activity {
         if (m.find()) url = m.group();
         else if (raw.contains(".") && !raw.contains(" ")) url = "https://" + raw;
         else url = "https://www.google.com/search?q=" + android.net.Uri.encode(raw);
-        startActivity(new Intent(this, BrowserActivity.class).putExtra("url", url));
+        go(url, false);
+    }
+
+    private void go(String url, boolean auto) {
+        startActivity(new Intent(this, BrowserActivity.class).putExtra("url", url).putExtra("auto", auto));
     }
 
     // ------------------------------------------------------------------ downloads list

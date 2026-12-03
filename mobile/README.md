@@ -29,6 +29,25 @@ Android 10+ (API 29).
 The pure-Java core (`Util`, `Http`, `Hls`, `Segments`, `Dash`) is tested on the PC with a local HTTP server
 (`test/CoreTest.java`): PNG-wrapped segments, AES-128, 429 retries, DASH templating, signed manifest queries.
 
+## Opening a link in this app from another app
+| how | what the other app / user does |
+|---|---|
+| **Share** | "Share" a link or message in any app, pick *Video Downloader* (text/plain) |
+| **Open with** | open a web link and choose *Video Downloader* (http/https). Android 12+ only offers this if you pick it in the chooser or set it as default; with Chrome as default browser, use Share instead |
+| **Selected text** | select a link in any app, then *Video Downloader* in the selection menu (PROCESS_TEXT) |
+| **Own link scheme** | `ytdl://open?url=https%3A%2F%2Fsite%2Fvideo` or `ytdl://https://site/video` (also `videodl:`), usable from other apps and web pages |
+| **Explicit intent** | action `com.ytdl.mobile.action.OPEN` with data = the link, or extra `url` / `android.intent.extra.TEXT` |
+
+Java from another app:
+```java
+Intent i = new Intent("com.ytdl.mobile.action.OPEN", Uri.parse("https://site/video"));
+i.setPackage("com.ytdl.mobile");
+startActivity(i);
+```
+From a PC: `adb shell am start -a android.intent.action.VIEW -d "ytdl://open?url=https%3A%2F%2Fsite%2Fvideo"`.
+Only http(s) links are accepted (`Links.java`): `file:`, `javascript:`, `content:` and other schemes are refused,
+including when wrapped inside a `ytdl://` link. A handed-over link opens the browser view straight away.
+
 ## Ad blocker
 Android's WebView can't run Chrome extensions, so uBlock Origin Lite itself can't be loaded. The app does the same
 job natively with the public lists uBOL is built from (uBlock filters, badware, privacy, unbreak, EasyList,
